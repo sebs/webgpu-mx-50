@@ -94,6 +94,8 @@ export interface LiveBenchSpec {
   readonly wide?: boolean;
   /** Hide the toolbar (reset / link / HTML). */
   readonly bare?: boolean;
+  /** A short clip (site-relative path) as Source 1 — the mixer's `src`; Sources 2–4 stay patterns. */
+  readonly src?: string;
 }
 
 export interface LiveBench {
@@ -117,6 +119,7 @@ export function liveBench(spec: LiveBenchSpec): LiveBench {
   mixer.setAttribute('shared-device', '');
   mixer.setAttribute('width', String(width));
   mixer.setAttribute('height', String(height));
+  if (spec.src) mixer.setAttribute('src', new URL(spec.src, siteRoot()).href);
   if (spec.look) mixer.setAttribute('preset', presetUrl(spec.look));
 
   // Placeholder until the canvas exists: the mixer inserts its canvas before it.

@@ -32,7 +32,8 @@ introWrap.innerHTML = `
     The audio mixer, Event Memory, Special Modes and the input layer sit off this path and live on
     <a href="${href('machine/audio-memory-control/')}">Audio, Memory &amp; Control</a>.
     Wipes get <a href="${href('machine/wipes/')}">a page of their own</a>, and the manual's
-    <a href="${href('machine/recipes/')}">combination recipes</a> play their scenarios step by step.
+    <a href="${href('machine/recipes/')}">combination recipes</a> play their scenarios step by step,
+    and <a href="${href('machine/text/')}">text on the mixer</a> shows what the DSK does with a title card.
   </p>`;
 intro.appendChild(introWrap);
 main.appendChild(intro);
@@ -235,6 +236,15 @@ body(dsk).appendChild(
     sources: ['src/core/dsk.ts', 'src/gpu/shaders/dsk.wgsl.ts'],
     spec: { feature: 'downstream-key.feature', scenario: 'The EDGE button cycles through the five edge styles in order' },
     live: liveBench({ id: 'bench-dsk', look: 'dsk-title', blocks: ['mx-dsk-block'] }).root,
+  }),
+);
+body(dsk).appendChild(
+  el('p', {
+    class: 'mx-prose',
+    html:
+      `Titles from a title card (the luminance window, a lower third, a stencil, credit rolls, and a fade that keeps the
+       title up) have <a href="${href('machine/text/')}">a page of their own</a>.`,
+    attrs: { style: 'margin-top:18px' },
   }),
 );
 main.appendChild(dsk);

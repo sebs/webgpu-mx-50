@@ -62,6 +62,13 @@ export const ROUTES: readonly RouteDef[] = [
     description: 'The manual\'s signature looks, each played step by step from its Gherkin scenario on a live mixer.',
   },
   {
+    path: 'machine/text/',
+    entry: 'pages/text.js',
+    title: 'Text on the mixer — web-mx-50',
+    nav: false,
+    description: 'Titles without a character generator: title-card clips keyed by the DSK. The luminance window, a lower third, a stencil, a graded border, credit rolls, and a fade that keeps the title up.',
+  },
+  {
     path: 'machine/audio-memory-control/',
     entry: 'pages/audio-memory-control.js',
     title: 'Audio, Memory & Control — web-mx-50',

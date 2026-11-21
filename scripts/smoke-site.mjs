@@ -22,6 +22,7 @@ const ROUTES = [
   '/machine/',
   '/machine/wipes/',
   '/machine/recipes/',
+  '/machine/text/',
   '/machine/audio-memory-control/',
   '/architecture/',
   '/embed/',
