@@ -1,7 +1,7 @@
 // C Digital effect — the filter family (reference §8.1–8.4) as a connected block (ADR-0017).
 
 import { MxBlock } from './base.js';
-import { ledButton, pct } from './parts.js';
+import { ledButton, pct, setText } from './parts.js';
 import { createSlider } from '../primitives/slider.js';
 import type { PanelStore } from '../../state/store.js';
 import type { BusId } from '../../core/types.js';
@@ -28,7 +28,7 @@ export class MxDigitalEffectBlock extends MxBlock {
     const armedNote = document.createElement('span');
     armedNote.className = 'mx-note';
     this.refresh.push((s) => {
-      armedNote.textContent = s.digitalEffect.armed ? `${s.digitalEffect.armed} armed — press ON` : '';
+      setText(armedNote, s.digitalEffect.armed ? `${s.digitalEffect.armed} armed — press ON` : '');
     });
     busRow.append(spacer, armedNote);
     body(busRow);

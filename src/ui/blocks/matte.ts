@@ -1,7 +1,7 @@
 // B-2 Matte generator (reference §4) as a connected block (ADR-0017).
 
 import { MxBlock } from './base.js';
-import { ledButton } from './parts.js';
+import { ledButton, setText } from './parts.js';
 import { createSlider } from '../primitives/slider.js';
 import { matteColorName, MATTE_PALETTE } from '../../core/matte.js';
 import type { PanelStore } from '../../state/store.js';
@@ -35,7 +35,7 @@ export class MxMatteBlock extends MxBlock {
     down.addEventListener('click', () => store.dispatch({ type: 'STEP_MATTE_COLOR', direction: 'down' }));
     const name = document.createElement('span');
     name.className = 'mx-stepname';
-    this.refresh.push((s) => (name.textContent = matteColorName(s.matte.colorIndex)));
+    this.refresh.push((s) => setText(name, matteColorName(s.matte.colorIndex)));
     const up = document.createElement('button');
     up.type = 'button';
     up.className = 'mx-stepbtn';

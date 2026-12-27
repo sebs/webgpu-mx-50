@@ -1,7 +1,7 @@
 // E Downstream key (reference §10) as a connected block (ADR-0017).
 
 import { MxBlock } from './base.js';
-import { ledButton, pct } from './parts.js';
+import { ledButton, pct, setText } from './parts.js';
 import { createSlider } from '../primitives/slider.js';
 import { dskEdgeStyleLabel } from '../../core/dsk.js';
 import type { PanelStore } from '../../state/store.js';
@@ -62,7 +62,7 @@ export class MxDskBlock extends MxBlock {
 
     const note = document.createElement('span');
     note.className = 'mx-note';
-    this.refresh.push((s) => (note.textContent = `Edge · ${dskEdgeStyleLabel(s.dsk.edge)}`));
+    this.refresh.push((s) => setText(note, `Edge · ${dskEdgeStyleLabel(s.dsk.edge)}`));
     body(note);
   }
 }

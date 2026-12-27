@@ -1,7 +1,7 @@
 // B-1 Source selection + Program Out (reference §2/§3) as a connected block (ADR-0017).
 
 import { MxBlock } from './base.js';
-import { ledButton } from './parts.js';
+import { ledButton, setText } from './parts.js';
 import type { PanelStore } from '../../state/store.js';
 import type { BusId, BusSource } from '../../core/types.js';
 import type { BusState, ProgramOut } from '../../state/state.js';
@@ -70,10 +70,12 @@ export class MxSourceBlock extends MxBlock {
     this.refresh.push((s) => {
       const direct = s.programOut === 'A' || s.programOut === 'B';
       const busState = s.programOut === 'A' ? s.busA : s.busB;
-      note.textContent =
+      setText(
+        note,
         direct && busState.source === 'matte'
           ? `Matte is never sent direct — source ${busState.substituteSource} substitutes on ${s.programOut}`
-          : 'Direct A/B bypasses every effect stage';
+          : 'Direct A/B bypasses every effect stage',
+      );
     });
     body(note);
   }

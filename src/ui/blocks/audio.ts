@@ -1,7 +1,7 @@
 // B-3 Audio mixer (reference §5) as a connected block (ADR-0017).
 
 import { MxBlock } from './base.js';
-import { ledButton, pct } from './parts.js';
+import { ledButton, pct, setText } from './parts.js';
 import { createFader } from '../primitives/fader.js';
 import type { PanelStore } from '../../state/store.js';
 import type { MicAux2Input } from '../../state/state.js';
@@ -39,7 +39,7 @@ export class MxAudioBlock extends MxBlock {
         // The meter shows the fader law's level — a live signal meter is a deferred
         // browser-only integration (docs/DEFERRED.md, real audio-input capture).
         meterFill.style.height = pct(level);
-        value.textContent = pct(level);
+        setText(value, pct(level));
       });
       pair.append(fader, meter);
       chan.append(pair, label, value);

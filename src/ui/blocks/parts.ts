@@ -46,8 +46,17 @@ export function ledButton(options: LedButtonOptions): LedButton {
       el.setAttribute('aria-pressed', String(state !== 'off'));
     },
     setTone: (tone) => el.setAttribute('data-tone', tone),
-    setLabel: (t) => (text.textContent = t),
+    setLabel: (t) => setText(text, t),
   };
+}
+
+/**
+ * Write a readout's text only when it changes. Every store change runs every block's
+ * refresh functions, and the browser repaints a label whose text is set again even to
+ * the same string — so one moving lever used to repaint every readout on the console.
+ */
+export function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
 }
 
 export function pct(v: number): string {

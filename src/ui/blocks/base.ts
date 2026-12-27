@@ -11,6 +11,7 @@
 import { ensureTheme } from '../theme.js';
 import { requestMixerContext } from '../context.js';
 import { BLOCK_REFERENCE, referenceLine } from './reference.js';
+import { setText } from './parts.js';
 import type { MxSlider } from '../primitives/slider.js';
 import type { PanelStore } from '../../state/store.js';
 import type { PanelState } from '../../state/state.js';
@@ -113,7 +114,7 @@ export abstract class MxBlock extends HTMLElement {
     value.className = 'svalue';
     if (format) {
       row.appendChild(value);
-      this.refresh.push((s) => (value.textContent = format(s)));
+      this.refresh.push((s) => setText(value, format(s)));
     }
     return { row, value };
   }

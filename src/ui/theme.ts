@@ -158,7 +158,7 @@ mx-tbar .slot { position: absolute; left: 50%; top: 16px; bottom: 16px; width: 1
   background: linear-gradient(90deg, #05060b, #12141f); box-shadow: inset 0 0 6px rgba(0,0,0,0.9); }
 mx-tbar .travel { position: absolute; left: 50%; top: 16px; width: 2px; transform: translateX(-1px);
   background: var(--mx-amber); opacity: 0.45; box-shadow: 0 0 8px var(--mx-amber); pointer-events: none; }
-mx-tbar .handle { position: absolute; left: 6px; right: 6px; height: 34px; border-radius: 6px;
+mx-tbar .handle { position: absolute; left: 6px; right: 6px; top: 16px; height: 34px; border-radius: 6px; will-change: transform;
   background: linear-gradient(180deg, var(--mx-handle-hi), var(--mx-handle-lo)); border: 1px solid var(--mx-handle-edge);
   box-shadow: 0 6px 14px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.16); pointer-events: none; }
 mx-tbar .handle::after { content: ""; position: absolute; left: 10px; right: 10px; top: 50%; height: 2px; transform: translateY(-1px);

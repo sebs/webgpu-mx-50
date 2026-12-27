@@ -2,6 +2,8 @@
 // vertical slot with a wide machined handle and an amber travel line. Value 0 = A end
 // (top), 1 = B end (bottom), matching SET_LEVER. During Auto Take the store glides the
 // value and `setFromStore` renders the motion; drags are pointer-captured and echo-safe.
+// The handle rests at the A end and is moved by a transform, so sliding it — every frame
+// of a take — is the compositor's work and repaints nothing.
 
 import { RangeControl } from './range-control.js';
 
@@ -26,9 +28,9 @@ export class MxTbar extends RangeControl {
   }
 
   protected render(): void {
-    const top = MARGIN + this.ratio * USABLE;
-    if (this.handle) this.handle.style.top = `${top}px`;
-    if (this.travel) this.travel.style.height = `${top + HANDLE / 2 - MARGIN}px`;
+    const travelled = this.ratio * USABLE;
+    if (this.handle) this.handle.style.transform = `translateY(${travelled}px)`;
+    if (this.travel) this.travel.style.height = `${travelled + HANDLE / 2}px`;
   }
 
   protected pointerRatio(e: PointerEvent): number {

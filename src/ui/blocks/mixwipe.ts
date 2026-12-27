@@ -3,7 +3,7 @@
 // block (ADR-0017).
 
 import { MxBlock } from './base.js';
-import { ledButton, pct } from './parts.js';
+import { ledButton, pct, setText } from './parts.js';
 import { createSlider } from '../primitives/slider.js';
 import { createTbar } from '../primitives/tbar.js';
 import type { PanelStore } from '../../state/store.js';
@@ -203,8 +203,8 @@ export class MxMixWipeBlock extends MxBlock {
       for (let i = 0; i < WIPE_MATRIX.length; i++) {
         if (WIPE_MATRIX[i]!.family === s.transition.wipe.family) familyIndex = i;
       }
-      readValue.textContent = pad3(familyIndex * 4 + s.transition.wipe.variant + 1);
-      readEdge.textContent = s.transition.wipe.edge;
+      setText(readValue, pad3(familyIndex * 4 + s.transition.wipe.variant + 1));
+      setText(readEdge, s.transition.wipe.edge);
     });
     read.append(readLabel, readValue, readEdge);
     left.appendChild(read);
@@ -223,7 +223,7 @@ export class MxMixWipeBlock extends MxBlock {
     leverTitle.textContent = 'Lever';
     const leverPct = document.createElement('span');
     leverPct.style.cssText = 'font:500 9px/1 var(--mx-mono);letter-spacing:0';
-    this.refresh.push((s) => (leverPct.textContent = pct(s.transition.lever)));
+    this.refresh.push((s) => setText(leverPct, pct(s.transition.lever)));
     leverHead.append(leverTitle, leverPct);
     right.appendChild(leverHead);
 
@@ -279,7 +279,7 @@ export class MxMixWipeBlock extends MxBlock {
     timeLabel.textContent = 'Transition';
     const timeValue = document.createElement('span');
     timeValue.className = 'rvalue small';
-    this.refresh.push((s) => (timeValue.textContent = `${s.transitionFrames} f`));
+    this.refresh.push((s) => setText(timeValue, `${s.transitionFrames} f`));
     timeRead.append(timeLabel, timeValue);
     timeWrap.append(frames, timeRead);
     right.appendChild(timeWrap);
