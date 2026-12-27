@@ -101,7 +101,7 @@ Feature: Digital effect: Trail
 
   # --- Interactions and constraints (section 8.8 notes) ---
 
-  Scenario: A/V Synchro cannot be combined with Trail
+  Scenario: A running Trail refuses A/V Synchro and continues unaffected
     Given the Trail effect is ON for the A-bus
     When I attempt to enable A/V Synchro
     Then A/V Synchro is refused while Trail is active

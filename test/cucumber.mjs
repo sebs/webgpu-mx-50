@@ -240,7 +240,7 @@ export default {
     'The TIME control sets the interval between copies',
     'A shorter interval packs the copies more densely',
     'Moving the joystick mid-trail staggers the image series',
-    'A/V Synchro cannot be combined with Trail',
+    'A running Trail refuses A/V Synchro and continues unaffected',
     'Trail cannot be combined with A/V Synchro',
     'The Compression Wipe is unreliable during Trail',
     'Trail applies to only one bus at a time',
