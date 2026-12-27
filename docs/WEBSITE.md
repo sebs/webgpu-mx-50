@@ -378,7 +378,7 @@ The real renderer, one block exposed.
 > too. D1 is the Overview hero's attract mode.
 >
 > **D4, the wipe wall, is its own composition root** ([`site/demos/wipe-wall.ts`](../site/demos/wipe-wall.ts)),
-> not 28 hosts: 28 engines would mean 112 feed videos. It shares one device, one
+> not 28 hosts: 28 engines would mean 112 pattern feeds. It shares one device, one
 > `SourceRegistry` with two pattern feeds drawn once per frame, and gives each cell a small
 > `Renderer` over its own `PanelStore`. Cell states are real commands
 > ([`site/wall.ts`](../site/wall.ts): direct pattern select, edge presses, REVERSE,

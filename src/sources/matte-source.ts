@@ -1,7 +1,9 @@
 // The internal Matte generator as a Source (ADR-0006/0008, reference §4). Renders the
 // Colour Bar pattern or a flat linear colour with optional GRADATION into an owned
 // working texture. The colour/level/gradation semantics live in core/matte.ts; the
-// renderer pushes the current MatteState each frame via setMatte().
+// renderer pushes the current MatteState each frame via setMatte(). The texture is
+// repainted only when that state's content changes — and then at once, with its own
+// submit, so it is in place before the frame that asked for it is submitted.
 
 import { WORKING_FORMAT } from '../constants.js';
 import { matteWGSL } from '../gpu/shaders/matte.wgsl.js';
@@ -13,9 +15,13 @@ import type { Source } from './source.js';
 export class MatteSource implements Source {
   readonly kind = 'generated' as const;
   readonly intrinsicSize: Size;
+  /** The picture follows the MatteState, which is part of the panel snapshot — never on its own. */
+  readonly hasNewFrame = false;
   isReady = false;
 
   private matte: MatteState = { colorIndex: 0, level: 1, gradation: false };
+  /** The state the texture currently shows; null until the first paint. */
+  private painted: MatteState | null = null;
 
   private texture: GPUTexture | null = null;
   private pipeline: GPURenderPipeline | null = null;
@@ -43,6 +49,7 @@ export class MatteSource implements Source {
       format: WORKING_FORMAT,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
+    this.painted = null; // a new texture is blank
 
     const module = device.createShaderModule({ code: matteWGSL });
     this.pipeline = device.createRenderPipeline({
@@ -71,9 +78,20 @@ export class MatteSource implements Source {
       throw new Error('MatteSource.getFrameTexture() called before acquire().');
     }
 
-    const [r, g, b] = matteFlatColor(this.matte);
-    const bars = isColourBar(this.matte.colorIndex) ? 1 : 0;
-    const gradation = this.matte.gradation ? 1 : 0;
+    const { matte, painted } = this;
+    if (
+      painted &&
+      painted.colorIndex === matte.colorIndex &&
+      painted.level === matte.level &&
+      painted.gradation === matte.gradation
+    ) {
+      return texture;
+    }
+    this.painted = { colorIndex: matte.colorIndex, level: matte.level, gradation: matte.gradation };
+
+    const [r, g, b] = matteFlatColor(matte);
+    const bars = isColourBar(matte.colorIndex) ? 1 : 0;
+    const gradation = matte.gradation ? 1 : 0;
     // WGSL packs the f32 after a vec3f into its 4th slot: [r, g, b, gradation, isBars, pad, pad, pad]
     device.queue.writeBuffer(uniform, 0, new Float32Array([r, g, b, gradation, bars, 0, 0, 0]));
 
@@ -99,6 +117,7 @@ export class MatteSource implements Source {
     this.pipeline = null;
     this.uniform = null;
     this.bindGroup = null;
+    this.painted = null;
     this.isReady = false;
   }
 }

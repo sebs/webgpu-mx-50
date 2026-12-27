@@ -1,8 +1,9 @@
-// The four procedural Source feeds (ADR-0008 video path): self-contained animated 2D
-// clips — no assets, no network — each exposed as an HTMLVideoElement fed by the
-// canvas's captureStream, which is exactly the element a VideoSource reads. The monitor
-// wall (demo-feeds.ts) shows them with pickers around them; a bare <mx-mixer feeds>
-// binds them straight into its registry with no wall at all (ADR-0017 amendment).
+// The four procedural Source feeds (ADR-0008): self-contained animated 2D clips — no
+// assets, no network. A feed is a canvas and the function that paints it; a CanvasSource
+// imports that canvas straight into the mixer, which is how a bare <mx-mixer feeds> and
+// the wipe wall bind them (ADR-0017 amendment). The monitor wall (demo-feeds.ts) paints
+// the same patterns into canvases of its own and shows them through <video> elements,
+// with pickers around them.
 //
 // Drawing is caller-driven: `draw(t, frame)` paints one frame, so a host can tie the
 // feeds to its own cadence — the mixer draws on its logical clock, which is also what
@@ -11,7 +12,8 @@
 export const FEED_W = 640;
 export const FEED_H = 360;
 
-/** captureStream is universal in WebGPU-era browsers, but keep the lib floor honest. */
+/** The monitor wall's canvases feed <video> elements: captureStream is universal in
+ *  WebGPU-era browsers, but keep the lib floor honest. */
 export type CapturableCanvas = HTMLCanvasElement & {
   captureStream?(frameRate?: number): MediaStream;
 };
@@ -116,10 +118,9 @@ export function drawFeedFour(ctx: CanvasRenderingContext2D, t: number, _frame: n
 /** The four patterns in Source-slot order (Source 1 … Source 4). */
 export const PATTERN_DRAWS: readonly DrawFn[] = [drawFeedOne, drawFeedTwo, drawFeedThree, drawFeedFour];
 
-/** One procedural feed: a 2D canvas, its captured stream, and the video element carrying it. */
+/** One procedural feed: a 2D canvas and the function that paints it. */
 export interface PatternFeed {
-  readonly canvas: CapturableCanvas;
-  readonly video: HTMLVideoElement;
+  readonly canvas: HTMLCanvasElement;
   /** Paint one frame at `t` seconds / `frame` frames. */
   draw(t: number, frame: number): void;
 }
@@ -127,20 +128,11 @@ export interface PatternFeed {
 /** Build feed `index` (0-based, Source slot = index + 1), with its first frame painted. */
 export function createPatternFeed(index: number): PatternFeed {
   const drawFn = PATTERN_DRAWS[index % PATTERN_DRAWS.length]!;
-  const canvas = document.createElement('canvas') as CapturableCanvas;
+  const canvas = document.createElement('canvas');
   canvas.width = FEED_W;
   canvas.height = FEED_H;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('2D canvas is unavailable for the pattern feeds.');
-  drawFn(ctx, 0, 0); // first frame before any loop runs, so the stream is never blank
-
-  const video = document.createElement('video');
-  video.muted = true;
-  video.autoplay = true;
-  video.playsInline = true;
-  if (canvas.captureStream) {
-    video.srcObject = canvas.captureStream(60);
-    void video.play().catch(() => undefined);
-  }
-  return { canvas, video, draw: (t, frame) => drawFn(ctx, t, frame) };
+  drawFn(ctx, 0, 0); // first frame before any loop runs, so the feed is never blank
+  return { canvas, draw: (t, frame) => drawFn(ctx, t, frame) };
 }

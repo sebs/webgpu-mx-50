@@ -4,7 +4,9 @@
 // computed on the CPU and passed in. Compression/Slide upload plain affines from
 // core/wipe.ts; the Positioner inset is lever-sized (core/positioner.ts) and the
 // Scene-Grabber freeze (reference §7) is captured pass-side on the sceneGrabber rising
-// edge as a render blit (texB may lack COPY_SRC), then bound at binding 4.
+// edge as a render blit (texB may lack COPY_SRC), then bound at binding 4. The per-frame
+// work records into the frame's command encoder; the still tier's readback and recall
+// run outside a frame and submit their own.
 
 import { WORKING_FORMAT } from '../constants.js';
 import { wipeWGSL } from './shaders/wipe.wgsl.js';
@@ -14,6 +16,7 @@ import { complementaryMatteIndex } from '../core/wipe.js';
 import { aspectEffective, effectiveInsetSize, grabCapture } from '../core/positioner.js';
 import type { GrabCapture, StillPixels, StillRecord } from '../core/positioner.js';
 import { alignedBytesPerRow, packTightRows } from './readback.js';
+import { BindGroupCache } from './bind-group-cache.js';
 import { matteFlatColor } from '../core/matte.js';
 import type { Size } from '../core/types.js';
 import type { PanelState, WipeState } from '../state/state.js';
@@ -33,9 +36,13 @@ export class WipePass {
   private readonly sampler: GPUSampler;
   private readonly uniform: GPUBuffer;
   private readonly output: GPUTexture;
+  private readonly outputView: GPUTextureView;
   /** The Scene-Grabber freeze (reference §7): the B frame blitted at the grab instant. */
   private readonly freeze: GPUTexture;
+  private readonly freezeView: GPUTextureView;
   private readonly grabBlit: GPURenderPipeline;
+  private readonly binds: BindGroupCache;
+  private readonly blitBinds: BindGroupCache;
   private grabPrev = false;
   private grab: GrabCapture = { cu: 0.5, cv: 0.5, half: 0.1, compressed: false };
   private readonly scratch = new Float32Array(36);
@@ -75,6 +82,31 @@ export class WipePass {
         GPUTextureUsage.COPY_DST,
     });
     this.size = size;
+    this.outputView = this.output.createView();
+    this.freezeView = this.freeze.createView();
+    const layout = this.pipeline.getBindGroupLayout(0);
+    this.binds = new BindGroupCache((texA, texB) =>
+      device.createBindGroup({
+        layout,
+        entries: [
+          { binding: 0, resource: this.sampler },
+          { binding: 1, resource: texA.createView() },
+          { binding: 2, resource: texB!.createView() },
+          { binding: 3, resource: { buffer: this.uniform } },
+          { binding: 4, resource: this.freezeView },
+        ],
+      }),
+    );
+    const blitLayout = this.grabBlit.getBindGroupLayout(0);
+    this.blitBinds = new BindGroupCache((source) =>
+      device.createBindGroup({
+        layout: blitLayout,
+        entries: [
+          { binding: 0, resource: this.sampler },
+          { binding: 1, resource: source.createView() },
+        ],
+      }),
+    );
   }
 
   private readonly size: Size;
@@ -131,7 +163,10 @@ export class WipePass {
         { bytesPerRow: record.width * 4, rowsPerImage: record.height },
         { width: record.width, height: record.height },
       );
-      this.blitToFreeze(temp);
+      // A recall runs outside a frame: submit the blit now, before `temp` is destroyed.
+      const encoder = this.device.createCommandEncoder();
+      this.blitToFreeze(encoder, temp);
+      this.device.queue.submit([encoder.finish()]);
       temp.destroy();
     }
     this.grab = { ...record.grab };
@@ -142,44 +177,32 @@ export class WipePass {
    * Track the Scene-Grabber edge (reference §7): on sceneGrabber's rising edge, latch the
    * inset geometry and blit `texB` into the pass-owned freeze texture. Called every EFFECT
    * frame — whatever the transition type — so the capture fires at press time. Release
-   * needs no GPU work: the grabOn uniform simply drops to 0.
+   * needs no GPU work: the grabOn uniform simply drops to 0. Records into `encoder`.
    */
-  trackGrab(texB: GPUTexture, state: PanelState): void {
+  trackGrab(encoder: GPUCommandEncoder, texB: GPUTexture, state: PanelState): void {
     const grabbed = state.positioner.on && state.positioner.sceneGrabber;
     if (grabbed && !this.grabPrev) {
       this.grab = grabCapture(state.positioner, state.transition.lever, state.transition.wipe.modifiers.compression);
-      this.blitToFreeze(texB);
+      this.blitToFreeze(encoder, texB);
     }
     this.grabPrev = grabbed;
   }
 
   /** Fullscreen blit of any texture into the freeze target (capture and still-recall path). */
-  private blitToFreeze(source: GPUTexture): void {
-    const encoder = this.device.createCommandEncoder();
+  private blitToFreeze(encoder: GPUCommandEncoder, source: GPUTexture): void {
     const pass = encoder.beginRenderPass({
       colorAttachments: [
-        { view: this.freeze.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+        { view: this.freezeView, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
       ],
     });
     pass.setPipeline(this.grabBlit);
-    pass.setBindGroup(
-      0,
-      this.device.createBindGroup({
-        layout: this.grabBlit.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: this.sampler },
-          { binding: 1, resource: source.createView() },
-        ],
-      }),
-    );
+    pass.setBindGroup(0, this.blitBinds.get(source));
     pass.draw(3);
     pass.end();
-    this.device.queue.submit([encoder.finish()]);
   }
 
-  /** Composite A and B through the composed wipe at the given lever position. */
-  render(texA: GPUTexture, texB: GPUTexture, state: PanelState): GPUTexture {
-    const { device } = this;
+  /** Composite A and B through the composed wipe at the given lever position; records into `encoder`. */
+  render(encoder: GPUCommandEncoder, texA: GPUTexture, texB: GPUTexture, state: PanelState): GPUTexture {
     const wipe = state.transition.wipe;
     const [br, bg, bb] = matteFlatColor({
       colorIndex: complementaryMatteIndex(state.matte.colorIndex),
@@ -235,30 +258,17 @@ export class WipePass {
     s[33] = rb ? 1 : 0;
     s[34] = ra ? 1 : 0;
     s[35] = 0;
-    device.queue.writeBuffer(this.uniform, 0, s);
+    this.device.queue.writeBuffer(this.uniform, 0, s);
 
-    const bindGroup = device.createBindGroup({
-      layout: this.pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: this.sampler },
-        { binding: 1, resource: texA.createView() },
-        { binding: 2, resource: texB.createView() },
-        { binding: 3, resource: { buffer: this.uniform } },
-        { binding: 4, resource: this.freeze.createView() },
-      ],
-    });
-
-    const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
-        { view: this.output.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+        { view: this.outputView, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
       ],
     });
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, bindGroup);
+    pass.setBindGroup(0, this.binds.get(texA, texB));
     pass.draw(3);
     pass.end();
-    device.queue.submit([encoder.finish()]);
 
     return this.output;
   }

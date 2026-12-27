@@ -47,6 +47,11 @@ export class VideoSource implements Source {
     }
   }
 
+  /** A frame was presented since the last import (always true without rVFC). */
+  get hasNewFrame(): boolean {
+    return this.dirty;
+  }
+
   get intrinsicSize(): Size {
     if (this.video.videoWidth > 0 && this.video.videoHeight > 0) {
       return { width: this.video.videoWidth, height: this.video.videoHeight };

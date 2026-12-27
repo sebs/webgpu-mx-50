@@ -9,6 +9,8 @@ import type { Source } from './source.js';
 
 export class ImageSource implements Source {
   readonly kind = 'image' as const;
+  /** A still: uploaded once, never a new picture after that. */
+  readonly hasNewFrame = false;
   isReady = false;
 
   private texture: GPUTexture | null = null;

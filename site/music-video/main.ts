@@ -606,6 +606,13 @@ function run(mixer: MxMixer): void {
   // --- recording: the Program Out canvas and the song, in real time, to a download ---
   let recorder: MediaRecorder | null = null;
 
+  // The capture stream gets a frame only when the canvas presents, and the mixer does not
+  // re-render a picture that has not changed. While recording, present every frame, so a
+  // held or still picture is in the file for as long as it was on screen.
+  mixer.beforeFrame(() => {
+    if (recorder) mixer.renderer?.invalidate();
+  });
+
   async function startRecording(): Promise<void> {
     const s = session;
     if (!s || loading) return;

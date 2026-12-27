@@ -5,8 +5,9 @@
 // assert the whole truth table headlessly. The audio envelope is always a runtime argument,
 // never stored in PanelState.
 
-import { effectActiveOn, freezeActiveOn, strobeInterval } from './digital-effect.js';
-import type { AvSynchroEffect, DigitalEffectState, FilterEffect } from '../state/state.js';
+import { effectActiveOn, freezeActiveOn, multiTilesPerAxis, strobeInterval } from './digital-effect.js';
+import { ccActive } from './colour-correct.js';
+import type { AvSynchroEffect, DigitalEffectState, FilterEffect, PanelState } from '../state/state.js';
 import type { BusId } from './types.js';
 
 /** The effects A/V Synchro may pulse (reference §8.9): the four filters plus Still and Strobe. */
@@ -118,6 +119,30 @@ export function effectiveFilterOn(
   pulsed: readonly AvSynchroEffect[],
 ): boolean {
   return effectActiveOn(de, bus, effect) || avSynchroPulsedOn(de, bus, effect, pulsed);
+}
+
+/**
+ * Whether the per-bus shader would hand its frame on unchanged (ADR-0004: a disabled stage
+ * is a pass-through): no Colour Correction on the bus, no filter latched or pulsed on it,
+ * no Multi grid. The renderer then skips the pass and composites the source frame itself.
+ * The holds (Still, Strobe, Trail) are not the shader's business — the BusProcessor decides
+ * those. Keep in step with what gpu/bus-processor.ts uploads to the shader.
+ */
+export function busShaderPassesThrough(
+  state: PanelState,
+  bus: BusId,
+  pulsed: readonly AvSynchroEffect[],
+): boolean {
+  const cc = bus === 'A' ? state.busA.colourCorrect : state.busB.colourCorrect;
+  const de = state.digitalEffect;
+  return (
+    !ccActive(cc) &&
+    !effectiveFilterOn(de, bus, 'nega', pulsed) &&
+    !effectiveFilterOn(de, bus, 'mosaic', pulsed) &&
+    !effectiveFilterOn(de, bus, 'mono', pulsed) &&
+    !effectiveFilterOn(de, bus, 'paint', pulsed) &&
+    !(de.bus === bus && multiTilesPerAxis(de.freeze.multi) > 1)
+  );
 }
 
 /** Effective Still: latched, or pulsed (audio-duration hold — releases with the envelope). */

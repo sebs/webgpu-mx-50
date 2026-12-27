@@ -2,12 +2,14 @@
 // keyed title over the finished composite, with the full EDGE-style ring (borders,
 // attached shadows, drop shadow — core/dsk.ts geometry) and the Fade stage's DSK element
 // applied as key opacity (reference §11 selective fading). Sits after Mix/Wipe — and,
-// since the selective-fade rework, after the VIDEO-element fade. Owns its output texture.
+// since the selective-fade rework, after the VIDEO-element fade. Owns its output texture;
+// records into the frame's command encoder.
 
 import { WORKING_FORMAT } from '../constants.js';
 import { dskWGSL } from './shaders/dsk.wgsl.js';
 import { DSK_EDGE_MODE, dskEdgeColour, dskEdgeGeometry, dskEdgeGraded, dskFillColour, dskKeyWindow } from '../core/dsk.js';
 import { elementFadeAmount } from '../core/fade.js';
+import { BindGroupCache } from './bind-group-cache.js';
 import type { Size } from '../core/types.js';
 import type { PanelState } from '../state/state.js';
 
@@ -16,6 +18,8 @@ export class DskPass {
   private readonly sampler: GPUSampler;
   private readonly uniform: GPUBuffer;
   private readonly output: GPUTexture;
+  private readonly outputView: GPUTextureView;
+  private readonly binds: BindGroupCache;
   private readonly aspectScale: number;
   private readonly scratch = new Float32Array(20);
 
@@ -38,11 +42,26 @@ export class DskPass {
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
     this.aspectScale = size.height / size.width;
+    this.outputView = this.output.createView();
+    const layout = this.pipeline.getBindGroupLayout(0);
+    this.binds = new BindGroupCache((composite, keyTex) =>
+      device.createBindGroup({
+        layout,
+        entries: [
+          { binding: 0, resource: this.sampler },
+          { binding: 1, resource: composite.createView() },
+          { binding: 2, resource: keyTex!.createView() },
+          { binding: 3, resource: { buffer: this.uniform } },
+        ],
+      }),
+    );
   }
 
-  /** Key the title (from `keyTex`) over `composite`; returns the owned output texture. */
-  render(composite: GPUTexture, keyTex: GPUTexture, state: PanelState): GPUTexture {
-    const { device } = this;
+  /**
+   * Key the title (from `keyTex`) over `composite`; records into `encoder` and returns the
+   * owned output texture.
+   */
+  render(encoder: GPUCommandEncoder, composite: GPUTexture, keyTex: GPUTexture, state: PanelState): GPUTexture {
     const dsk = state.dsk;
     const { lo, hi } = dskKeyWindow(dsk);
     const [r, g, b] = dskFillColour(dsk, state.matte);
@@ -69,29 +88,17 @@ export class DskPass {
     s[17] = elementFadeAmount(state.fade, 'dsk');
     s[18] = 0;
     s[19] = 0;
-    device.queue.writeBuffer(this.uniform, 0, s);
+    this.device.queue.writeBuffer(this.uniform, 0, s);
 
-    const bindGroup = device.createBindGroup({
-      layout: this.pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: this.sampler },
-        { binding: 1, resource: composite.createView() },
-        { binding: 2, resource: keyTex.createView() },
-        { binding: 3, resource: { buffer: this.uniform } },
-      ],
-    });
-
-    const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
-        { view: this.output.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+        { view: this.outputView, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
       ],
     });
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, bindGroup);
+    pass.setBindGroup(0, this.binds.get(composite, keyTex));
     pass.draw(3);
     pass.end();
-    device.queue.submit([encoder.finish()]);
 
     return this.output;
   }

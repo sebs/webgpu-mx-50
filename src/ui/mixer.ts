@@ -25,10 +25,12 @@ import { initGpu, sharedGpuDevice } from '../gpu/device.js';
 import { createEngine } from '../app.js';
 import { MatteSource } from '../sources/matte-source.js';
 import { VideoSource } from '../sources/video-source.js';
+import { CanvasSource } from '../sources/canvas-source.js';
 import { createPatternFeed } from './pattern-feeds.js';
 import type { PatternFeed } from './pattern-feeds.js';
 import { SourceRegistry } from '../sources/registry.js';
 import { Renderer } from '../engine/renderer.js';
+import { NO_PULSE } from '../gpu/bus-processor.js';
 import { RenderLoop } from '../engine/loop.js';
 import { createPersistence } from '../persistence/persistence.js';
 import { IndexedDbBlobBackend, LocalStorageBackend, MemoryStorageBackend } from '../persistence/backend.js';
@@ -77,7 +79,7 @@ export class MxMixer extends HTMLElement {
   private loop: RenderLoop | null = null;
   private ctx: MixerContext | null = null;
   private booted = false;
-  private patternFeeds: PatternFeed[] = [];
+  private patterns: Array<{ feed: PatternFeed; source: CanvasSource }> = [];
 
   // run="visible": boot waits for the first intersection; the loop runs only while the
   // host is on screen AND the document is visible.
@@ -149,7 +151,8 @@ export class MxMixer extends HTMLElement {
     };
   }
 
-  /** Display hook, called AFTER each rendered frame with the presented snapshot. */
+  /** Display hook, called once per display frame, after the picture is up to date, with
+   *  the snapshot it shows. */
   onFrame(fn: (state: PanelState, tick: number) => void): Unsubscribe {
     this.framers.add(fn);
     return () => {
@@ -294,10 +297,12 @@ export class MxMixer extends HTMLElement {
 
     // `feeds="pattern"` — the procedural pattern feeds as Sources 1–4, no monitor wall.
     if (this.getAttribute('feeds') === 'pattern') {
-      this.patternFeeds = SOURCE_SLOTS.map((_slot, i) => createPatternFeed(i));
-      SOURCE_SLOTS.forEach((slot, i) => {
-        registry.set(slot, new VideoSource(gpu.device, this.patternFeeds[i]!.video));
+      this.patterns = SOURCE_SLOTS.map((slot, i) => {
+        const feed = createPatternFeed(i);
+        const source = new CanvasSource(gpu.device, feed.canvas);
+        registry.set(slot, source);
         engine.bindings.bind(slot, 'generated', `pattern:${slot}`);
+        return { feed, source };
       });
     }
 
@@ -353,13 +358,25 @@ export class MxMixer extends HTMLElement {
     // One logical frame (ADR-0012): pump inputs, draw the pattern feeds, advance the
     // timeline runners, render the snapshot, then let display hooks reflect what was
     // presented. Inputs go first so a timeline seek moves the feeds in the same frame.
-    this.loop = new RenderLoop(engine.clock, (_alpha, tick) => {
+    // The feeds follow their clock, not the display: a tick shown twice (a 120 Hz screen,
+    // a paused playhead) is painted and imported once. The picture is rendered only when
+    // something that feeds it changed (Renderer.needsRender); otherwise the canvas keeps
+    // the frame it has. The first frame after the loop (re)starts is always rendered.
+    let paintedTick = NaN;
+    this.loop = new RenderLoop(engine.clock, (_alpha, tick, resumed) => {
       for (const fn of this.preFramers) fn(tick);
       const feedTick = this.feedTick ? this.feedTick(tick) : tick;
-      for (const feed of this.patternFeeds) feed.draw(feedTick / 60, feedTick);
+      if (feedTick !== paintedTick) {
+        paintedTick = feedTick;
+        for (const { feed, source } of this.patterns) {
+          feed.draw(feedTick / 60, feedTick);
+          source.invalidate();
+        }
+      }
       engine.store.dispatch({ type: 'ADVANCE_TIMELINE', tick });
       const snapshot = engine.store.getSnapshot();
-      renderer.render(snapshot, tick, this.avPulse ? this.avPulse(snapshot) : []);
+      const pulsed = this.avPulse ? this.avPulse(snapshot) : NO_PULSE;
+      if (resumed || renderer.needsRender(snapshot, tick, pulsed)) renderer.render(snapshot, tick, pulsed);
       for (const fn of this.framers) fn(snapshot, tick);
     });
 

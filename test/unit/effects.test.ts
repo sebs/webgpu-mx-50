@@ -16,6 +16,9 @@ import {
   colourCorrectApplies,
   paintCoarseness,
 } from '../../src/core/digital-effect.js';
+import { busShaderPassesThrough } from '../../src/core/av-synchro.js';
+import type { Command } from '../../src/state/commands.js';
+import type { FilterEffect } from '../../src/state/state.js';
 
 const fresh = () => structuredClone(FACTORY_PRESET);
 
@@ -108,4 +111,62 @@ test('Mosaic SIZE clamps to 1..31; Paint LEVEL maps to coarseness', () => {
   assert.equal(paintCoarseness(0), 'finest');
   assert.equal(paintCoarseness(0.5), 'moderate');
   assert.equal(paintCoarseness(1), 'coarsest');
+});
+
+// --- the per-bus shader as a pass-through (ADR-0004: a disabled stage hands its frame on) ---
+
+const after = (...commands: Command[]) => commands.reduce(reduce, fresh());
+const FILTERS: readonly FilterEffect[] = ['nega', 'mosaic', 'mono', 'paint'];
+
+test('with nothing engaged the bus shader passes both buses through', () => {
+  const s = fresh();
+  assert.equal(busShaderPassesThrough(s, 'A', []), true);
+  assert.equal(busShaderPassesThrough(s, 'B', []), true);
+});
+
+test('colour correction on a bus engages the shader for that bus only', () => {
+  const chromaOnly = after({ type: 'PRESS_COLOUR_CORRECT', bus: 'B' });
+  assert.equal(busShaderPassesThrough(chromaOnly, 'B', []), false);
+  assert.equal(busShaderPassesThrough(chromaOnly, 'A', []), true);
+  const withJoystick = reduce(chromaOnly, { type: 'PRESS_COLOUR_CORRECT', bus: 'B' });
+  assert.equal(busShaderPassesThrough(withJoystick, 'B', []), false);
+  const off = reduce(withJoystick, { type: 'PRESS_COLOUR_CORRECT', bus: 'B' });
+  assert.equal(busShaderPassesThrough(off, 'B', []), true);
+});
+
+test('every latched filter engages the shader on the target bus, and only there', () => {
+  for (const effect of FILTERS) {
+    for (const bus of ['A', 'B'] as const) {
+      const other = bus === 'A' ? 'B' : 'A';
+      const on = after({ type: 'SELECT_EFFECT_BUS', bus }, { type: 'CHOOSE_EFFECT', effect }, { type: 'PRESS_EFFECT_ON' });
+      assert.equal(effectActiveOn(on.digitalEffect, bus, effect), true);
+      assert.equal(busShaderPassesThrough(on, bus, []), false, `${effect} on ${bus}`);
+      assert.equal(busShaderPassesThrough(on, other, []), true, `${effect} on ${bus} leaves ${other} alone`);
+      const off = reduce(on, { type: 'PRESS_EFFECT_ON' });
+      assert.equal(busShaderPassesThrough(off, bus, []), true, `${effect} off again`);
+    }
+  }
+});
+
+test('a filter pulsed by A/V Synchro engages the shader on the target bus for that frame', () => {
+  const s = after({ type: 'SELECT_EFFECT_BUS', bus: 'B' });
+  for (const effect of FILTERS) {
+    assert.equal(busShaderPassesThrough(s, 'B', [effect]), false, effect);
+    assert.equal(busShaderPassesThrough(s, 'A', [effect]), true, `${effect} pulses only the target bus`);
+  }
+  assert.equal(busShaderPassesThrough(s, 'B', []), true);
+});
+
+test('the Multi grid engages the shader; the holds do not', () => {
+  const multi = after({ type: 'SELECT_EFFECT_BUS', bus: 'A' }, { type: 'PRESS_MULTI' });
+  assert.equal(busShaderPassesThrough(multi, 'A', []), false);
+  assert.equal(busShaderPassesThrough(multi, 'B', []), true);
+  assert.equal(busShaderPassesThrough(reduce(multi, { type: 'SET_MULTI_GRID', count: 0 }), 'A', []), true);
+
+  // Still, Strobe and Trail hold or accumulate frames; the shader itself has nothing to do.
+  for (const effect of ['still', 'strobe', 'trail'] as const) {
+    const held = after({ type: 'SELECT_EFFECT_BUS', bus: 'A' }, { type: 'ENGAGE_FREEZE', effect, on: true });
+    assert.equal(busShaderPassesThrough(held, 'A', []), true, effect);
+  }
+  assert.equal(busShaderPassesThrough(fresh(), 'A', ['still', 'strobe']), true);
 });

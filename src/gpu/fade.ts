@@ -2,12 +2,14 @@
 // toward the fade target by the VIDEO-element amount (the DSK element is applied inside
 // the DSK pass as key opacity — selective fading, reference §11). Owns its output
 // texture. The target (flat colour vs bus texture) and amount come from core/fade.ts; the
-// caller binds the uneffected A/B bus texture for the bus targets. Pixel verification is
-// deferred (no headless-WebGPU runner), like the other GPU passes.
+// caller binds the uneffected A/B bus texture for the bus targets. Records into the
+// frame's command encoder. Pixel verification is deferred (no headless-WebGPU runner),
+// like the other GPU passes.
 
 import { WORKING_FORMAT } from '../constants.js';
 import { fadeWGSL } from './shaders/fade.wgsl.js';
 import { fadeVideoTarget, videoFadeAmount } from '../core/fade.js';
+import { BindGroupCache } from './bind-group-cache.js';
 import type { Size } from '../core/types.js';
 import type { PanelState } from '../state/state.js';
 
@@ -16,6 +18,8 @@ export class FadePass {
   private readonly sampler: GPUSampler;
   private readonly uniform: GPUBuffer;
   private readonly output: GPUTexture;
+  private readonly outputView: GPUTextureView;
+  private readonly binds: BindGroupCache;
   private readonly scratch = new Float32Array(8);
 
   constructor(
@@ -36,15 +40,28 @@ export class FadePass {
       format: WORKING_FORMAT,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
+    this.outputView = this.output.createView();
+    const layout = this.pipeline.getBindGroupLayout(0);
+    this.binds = new BindGroupCache((composite, targetTex) =>
+      device.createBindGroup({
+        layout,
+        entries: [
+          { binding: 0, resource: this.sampler },
+          { binding: 1, resource: composite.createView() },
+          { binding: 2, resource: targetTex!.createView() },
+          { binding: 3, resource: { buffer: this.uniform } },
+        ],
+      }),
+    );
   }
 
   /**
-   * Fade `composite` toward the state's target by the video-fade amount; returns the owned
-   * output. `targetTex` is the uneffected A/B bus texture for bus targets (ignored for the
-   * flat-colour matte/white/black targets — the caller may bind any valid texture there).
+   * Fade `composite` toward the state's target by the video-fade amount; records into
+   * `encoder` and returns the owned output. `targetTex` is the uneffected A/B bus texture
+   * for bus targets (ignored for the flat-colour matte/white/black targets — the caller
+   * may bind any valid texture there).
    */
-  render(composite: GPUTexture, targetTex: GPUTexture, state: PanelState): GPUTexture {
-    const { device } = this;
+  render(encoder: GPUCommandEncoder, composite: GPUTexture, targetTex: GPUTexture, state: PanelState): GPUTexture {
     const target = fadeVideoTarget(state);
     const s = this.scratch;
     s[0] = target.kind === 'bus' ? 1 : 0; // targetMode
@@ -61,29 +78,17 @@ export class FadePass {
       s[6] = 0;
     }
     s[7] = 0;
-    device.queue.writeBuffer(this.uniform, 0, s);
+    this.device.queue.writeBuffer(this.uniform, 0, s);
 
-    const bindGroup = device.createBindGroup({
-      layout: this.pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: this.sampler },
-        { binding: 1, resource: composite.createView() },
-        { binding: 2, resource: targetTex.createView() },
-        { binding: 3, resource: { buffer: this.uniform } },
-      ],
-    });
-
-    const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
-        { view: this.output.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+        { view: this.outputView, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
       ],
     });
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, bindGroup);
+    pass.setBindGroup(0, this.binds.get(composite, targetTex));
     pass.draw(3);
     pass.end();
-    device.queue.submit([encoder.finish()]);
 
     return this.output;
   }

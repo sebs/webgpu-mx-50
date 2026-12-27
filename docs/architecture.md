@@ -246,7 +246,13 @@ freeze controller, numbering oracle) form a **headless, pure** engine touching o
 the store and pure logic — no `document`, no `GPUDevice` in the domain layer. That
 is a hard testability constraint (ADR-0016), not just a convenience: it lets Gherkin
 specs drive the engine with no browser. The GPU layer below it owns the WGSL passes,
-the per-bus frame memory, and the sRGB swapchain (ADR-0002, ADR-0005, ADR-0007).
+the per-bus frame memory, and the sRGB swapchain (ADR-0002, ADR-0005, ADR-0007). A
+frame is one command buffer: every pass records into the same encoder and the renderer
+submits it once, and each pass keeps its bind groups keyed by the textures it is fed
+rather than rebuilding them per frame. A bus with no colour correction, filter or Multi
+grid is a pass-through (ADR-0004): its shader pass is skipped and the source frame goes
+to the combine as it is — unless the source is larger than the working picture, where
+the pass still runs to scale it down once.
 
 **Source abstraction (ADR-0008).** One `Source` interface (`getFrameTexture`,
 `intrinsicSize`, `isReady`, …) hides camera vs. video vs. image vs. generated
@@ -279,7 +285,10 @@ reducer so they cannot drift.
 **Render loop (ADR-0012).** Two layers. The **present layer** (rAF) measures real
 elapsed time, clamps it (250 ms ceiling, spiral-of-death guard), feeds an
 accumulator, and renders one GPU frame — interpolating transition/fade position to
-the sub-tick for smooth high-refresh motion. The **logical layer** is a
+the sub-tick for smooth high-refresh motion. A display frame in which nothing that
+feeds the picture changed (panel snapshot, pulse set, a source's picture, or the tick
+while an effect follows it) is not rendered: the canvas keeps the frame it has. The
+**logical layer** is a
 fixed-timestep clock ticking at a **canonical 60 fps**, where one tick = one WJ-MX50
 video frame. All effect timers, transitions, and Special Modes read only the logical
 clock, so a Strobe interval or a 300-frame Auto Fade behaves identically on any

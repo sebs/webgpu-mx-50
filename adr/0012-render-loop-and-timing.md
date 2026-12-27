@@ -243,6 +243,34 @@ proportions so audio and video transitions stay aligned.
 - Special Mode frame durations (e.g. Vibrate's 64 frames, reference 14) are expressed as
   tick counts on the same clock, so they need no separate timing path.
 
+## Amendment — frames with nothing new are not rendered (2026-12-26)
+
+The present layer still runs once per display frame, but it no longer renders every one.
+On a display faster than the 60 Hz logical rate most frames in between two ticks would
+repeat the picture already on the canvas, and a still picture would be redrawn forever.
+
+- The renderer records what each frame it presents depended on: the panel snapshot (by
+  identity — the store hands out a new one only on a change), the A/V-Synchro pulse set,
+  the sources it read, and whether anything in the frame follows the clock (a latched
+  Strobe, a pulsed hold, a Trail, a Special-Mode macro). `Renderer.needsRender()` answers
+  whether a frame with the current inputs could look different; the pure bookkeeping is
+  `src/engine/frame-gate.ts`.
+- Sources say when they have a new picture through the optional `Source.hasNewFrame`
+  (a presented video frame, a repainted canvas). A source without it is taken to change
+  every frame, so an embedder's own source is never skipped by mistake.
+- The first frame after the loop starts or resumes is always rendered, and so is the
+  frame after a still is recalled into the Scene Grabber.
+- The input pump and the display hooks (`beforeFrame`, `onFrame`) still run every display
+  frame.
+- A capture stream on the canvas gets a frame only when the canvas presents. A consumer
+  that needs one every display frame — the music-video recorder, so that a held picture
+  is in the file for as long as it was on screen — calls `Renderer.invalidate()` from
+  `beforeFrame`.
+
+Every picture the loop would have presented is still presented, at the same time; only
+repeats are dropped. If the sub-tick interpolation described above is ever implemented,
+a running transition has to count as following the clock at sub-tick resolution.
+
 ## More Information
 
 - Reference: sections 8.6 (Strobe interval ~0.03–2.1 s), 8.7 (Multi interval ~0.07–2.1 s),

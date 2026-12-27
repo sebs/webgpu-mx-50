@@ -46,6 +46,10 @@ export class CameraSource implements Source {
     return this.inner.intrinsicSize;
   }
 
+  get hasNewFrame(): boolean {
+    return this.inner.hasNewFrame;
+  }
+
   /** NO-OP: boot-time acquireAll must never prompt. */
   acquire(): Promise<void> {
     return Promise.resolve();

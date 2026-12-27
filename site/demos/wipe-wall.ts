@@ -1,13 +1,14 @@
 // D4 — the wipe wall (docs/WEBSITE.md §5 Tier 1): all 28 forward patterns, live, on real
 // video, with the lever sweeping A → B → A; click one to see it large.
 //
-// 28 <mx-mixer> hosts would mean 28 engines and 112 feed videos, so the wall is its own
+// 28 <mx-mixer> hosts would mean 28 engines and 112 pattern feeds, so the wall is its own
 // composition root over the same parts a host uses: ONE shared GPUDevice, ONE
-// SourceRegistry holding two pattern feeds (drawn once per frame; VideoSource's
-// frame-presented gating means each frame is imported once, not once per cell), and one
+// SourceRegistry holding two pattern feeds (painted 60 times a second; a CanvasSource
+// imports each new picture once, not once per cell), and one
 // small Renderer per cell, each reading its own PanelStore. Every cell's state is built
 // by real commands (site/wall.ts) and the only thing the wall does per frame is
-// SET_LEVER — the pixels are the shipping WGSL, nothing is drawn by the page.
+// SET_LEVER — the pixels are the shipping WGSL, nothing is drawn by the page. All the
+// renderers record into ONE command encoder, so a wall frame is a single submit.
 //
 // Budget rule (§5): only cells on screen render, no frames are even requested while the
 // wall is off screen or the tab is hidden (runWhileVisible), and the GPU is not touched
@@ -18,11 +19,11 @@
 import { detectWebGPU } from '../../src/gpu/capabilities.js';
 import { sharedGpuDevice, configureCanvas } from '../../src/gpu/device.js';
 import { createPatternFeed } from '../../src/ui/pattern-feeds.js';
-import type { PatternFeed } from '../../src/ui/pattern-feeds.js';
-import { VideoSource } from '../../src/sources/video-source.js';
+import { CanvasSource } from '../../src/sources/canvas-source.js';
 import { MatteSource } from '../../src/sources/matte-source.js';
 import { SourceRegistry } from '../../src/sources/registry.js';
 import { Renderer } from '../../src/engine/renderer.js';
+import { NO_PULSE } from '../../src/gpu/bus-processor.js';
 import { PanelStore } from '../../src/state/store.js';
 import { factoryState } from '../factory.js';
 import { numberToPattern, squareShapeName, WIPE_FAMILIES, VARIANT_COUNT } from '../../src/core/wipe.js';
@@ -249,28 +250,21 @@ class WipeWall extends DemoElement {
       }
       const device = await sharedGpuDevice();
       if (disposed) return;
-      const feeds: PatternFeed[] = [createPatternFeed(2), createPatternFeed(3)]; // rings on A, checker on B
-      for (const feed of feeds) {
-        releases.push(() => {
-          const stream = feed.video.srcObject as MediaStream | null;
-          if (stream) stream.getTracks().forEach((track) => track.stop());
-          feed.video.pause();
-          feed.video.srcObject = null;
-        });
-      }
+      // rings on A, checker on B
+      const feeds = [createPatternFeed(2), createPatternFeed(3)].map((feed) => ({
+        feed,
+        source: new CanvasSource(device, feed.canvas),
+      }));
       const registry = new SourceRegistry();
       const matte = new MatteSource(device, FOCUS);
-      const videoA = new VideoSource(device, feeds[0]!.video);
-      const videoB = new VideoSource(device, feeds[1]!.video);
       releases.push(() => {
-        videoA.release(); // cancels its frame callback, destroys its texture
-        videoB.release();
+        for (const { source } of feeds) source.release(); // destroys its texture
         matte.release();
       });
       for (const slot of SOURCE_SLOTS) registry.set(slot, matte);
       registry.set('matte', matte);
-      registry.set(1, videoA);
-      registry.set(2, videoB);
+      registry.set(1, feeds[0]!.source);
+      registry.set(2, feeds[1]!.source);
       await registry.acquireAll();
       if (disposed) return; // the releases above already ran
 
@@ -307,23 +301,38 @@ class WipeWall extends DemoElement {
       // the sweep continues where it was rather than restarting each time it comes back.
       const t0 = performance.now();
       let frame = 0;
+      let picture = -1;
       const stop = runWhileVisible(root, () => {
         const anyVisible = focusVisible || cells.some((c) => c.visible);
         if (!anyVisible) return;
         const seconds = (performance.now() - t0) / 1000;
         frame++;
-        for (const feed of feeds) feed.draw(seconds, frame);
+        // The feeds run at 60 pictures a second whatever the display's rate: a faster
+        // screen repaints and re-imports nothing between two of them.
+        const due = Math.floor(seconds * 60);
+        if (due !== picture) {
+          picture = due;
+          for (const { feed, source } of feeds) {
+            feed.draw(due / 60, due);
+            source.invalidate();
+          }
+        }
         const position = auto ? leverAt(seconds) : manualLever;
         if (auto) lever.value = String(position);
+        // One command buffer for the whole wall. That is sound because nothing the cells
+        // share differs between them: the two feeds are imported once per frame, and no
+        // wall command touches the Matte, so every store holds the same one.
+        const encoder = device.createCommandEncoder();
         if (focusVisible) {
           focusStore.dispatch({ type: 'SET_LEVER', position });
-          focusRenderer.render(focusStore.getSnapshot(), frame);
+          focusRenderer.render(focusStore.getSnapshot(), frame, NO_PULSE, encoder);
         }
         for (const c of cells) {
           if (!c.visible || !c.renderer) continue;
           c.store.dispatch({ type: 'SET_LEVER', position });
-          c.renderer.render(c.store.getSnapshot(), frame);
+          c.renderer.render(c.store.getSnapshot(), frame, NO_PULSE, encoder);
         }
+        device.queue.submit([encoder.finish()]);
       });
       releases.push(() => {
         stop();

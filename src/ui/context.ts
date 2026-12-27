@@ -22,7 +22,7 @@ export interface MixerContext {
   tick(): number;
   /** Preset save/load glue (ADR-0015); null when the host runs without storage. */
   readonly presetIo: PresetFileIo | null;
-  /** Called after each rendered frame with the snapshot that was presented. */
+  /** Called once per display frame, after the picture is up to date, with the snapshot it shows. */
   onFrame(fn: (state: PanelState, tick: number) => void): Unsubscribe;
 }
 

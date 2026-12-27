@@ -3,10 +3,12 @@
 // Flip, Shutter, Vibrate, Satellite) and the Mosaic Mix. Replaces the Mix/Wipe combine
 // stage while a macro drives the picture; DSK and Fade still apply downstream. Owns its
 // output texture; the Matte is bound as a texture so GRADATION and Colour Bar work free.
+// Records into the frame's command encoder.
 
 import { WORKING_FORMAT } from '../constants.js';
 import { specialFxWGSL } from './shaders/special-fx.wgsl.js';
 import { bgLayerCode, fgLayerCode } from '../core/special-mode-geometry.js';
+import { BindGroupCache } from './bind-group-cache.js';
 import type { SpecialFrame } from '../core/special-mode-geometry.js';
 import type { Size } from '../core/types.js';
 
@@ -15,6 +17,8 @@ export class SpecialFxPass {
   private readonly sampler: GPUSampler;
   private readonly uniform: GPUBuffer;
   private readonly output: GPUTexture;
+  private readonly outputView: GPUTextureView;
+  private readonly binds: BindGroupCache;
   private readonly scratch = new Float32Array(12);
 
   constructor(
@@ -35,11 +39,33 @@ export class SpecialFxPass {
       format: WORKING_FORMAT,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
+    this.outputView = this.output.createView();
+    const layout = this.pipeline.getBindGroupLayout(0);
+    this.binds = new BindGroupCache((texA, texB, texMatte) =>
+      device.createBindGroup({
+        layout,
+        entries: [
+          { binding: 0, resource: this.sampler },
+          { binding: 1, resource: texA.createView() },
+          { binding: 2, resource: texB!.createView() },
+          { binding: 3, resource: texMatte!.createView() },
+          { binding: 4, resource: { buffer: this.uniform } },
+        ],
+      }),
+    );
   }
 
-  /** Render the macro picture for this frame; returns the owned output texture. */
-  render(texA: GPUTexture, texB: GPUTexture, texMatte: GPUTexture, frame: SpecialFrame): GPUTexture {
-    const { device } = this;
+  /**
+   * Render the macro picture for this frame; records into `encoder` and returns the owned
+   * output texture.
+   */
+  render(
+    encoder: GPUCommandEncoder,
+    texA: GPUTexture,
+    texB: GPUTexture,
+    texMatte: GPUTexture,
+    frame: SpecialFrame,
+  ): GPUTexture {
     const s = this.scratch;
     s[0] = frame.center[0];
     s[1] = frame.center[1];
@@ -53,30 +79,17 @@ export class SpecialFxPass {
     s[9] = frame.mosaic;
     s[10] = 0;
     s[11] = 0;
-    device.queue.writeBuffer(this.uniform, 0, s);
+    this.device.queue.writeBuffer(this.uniform, 0, s);
 
-    const bindGroup = device.createBindGroup({
-      layout: this.pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: this.sampler },
-        { binding: 1, resource: texA.createView() },
-        { binding: 2, resource: texB.createView() },
-        { binding: 3, resource: texMatte.createView() },
-        { binding: 4, resource: { buffer: this.uniform } },
-      ],
-    });
-
-    const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
-        { view: this.output.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+        { view: this.outputView, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
       ],
     });
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, bindGroup);
+    pass.setBindGroup(0, this.binds.get(texA, texB, texMatte));
     pass.draw(3);
     pass.end();
-    device.queue.submit([encoder.finish()]);
 
     return this.output;
   }

@@ -83,7 +83,7 @@ export const MIXER_MEMBERS: readonly MixerMemberDoc[] = [
   { name: 'dispatch', signature: 'dispatch(command: Command): void', description: 'The store\'s one write path — every panel change is a typed command.' },
   { name: 'loadPreset', signature: 'loadPreset(json: string): boolean', description: 'Make a preset file live through the sanitising import path; false (and mx-preset-error) when rejected.' },
   { name: 'exportPreset', signature: 'exportPreset(): string | null', description: 'The current panel as a field-preset file — the JSON loadPreset() accepts.' },
-  { name: 'onFrame', signature: 'onFrame(fn: (state, tick) => void): Unsubscribe', description: 'Called after each rendered frame with the snapshot that was presented.' },
+  { name: 'onFrame', signature: 'onFrame(fn: (state, tick) => void): Unsubscribe', description: 'Called once per display frame, after the picture is up to date, with the snapshot it shows.' },
   { name: 'beforeFrame', signature: 'beforeFrame(fn: (tick) => void): Unsubscribe', description: 'Called before the timeline advances — where input pumping (MIDI, gamepad) belongs.' },
   { name: 'context', signature: 'context: MixerContext | null', description: 'The context components receive, or null before boot.' },
   { name: 'registry', signature: 'registry: SourceRegistry | null', description: 'The Source slots; set() a slot to swap its picture, race-free, any time after mx-ready.' },
@@ -97,5 +97,5 @@ export const MIXER_CONTEXT_MEMBERS: readonly MixerMemberDoc[] = [
   { name: 'store', signature: 'store: PanelStore', description: 'dispatch(command), subscribe(fn), getSnapshot() — the one-way store.' },
   { name: 'tick', signature: 'tick(): number', description: 'The current logical tick (60 per second, display-rate independent).' },
   { name: 'presetIo', signature: 'presetIo: PresetFileIo | null', description: 'Preset file save/load glue; null unless the host has persist.' },
-  { name: 'onFrame', signature: 'onFrame(fn): Unsubscribe', description: 'Display-cadence hook, called after each rendered frame.' },
+  { name: 'onFrame', signature: 'onFrame(fn): Unsubscribe', description: 'Display-cadence hook, called once per display frame.' },
 ];

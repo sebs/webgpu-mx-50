@@ -3,10 +3,12 @@
 // interval (older copies decaying toward black), plus a per-frame composite that draws the
 // compressed live lead on top. Deliberately PanelState-free (primitives only) so it can be
 // reused downstream of any stage; all bookkeeping is render-side (precedent:
-// BusProcessor.lastStrobeTick) and tick-driven (ADR-0012).
+// BusProcessor.lastStrobeTick) and tick-driven (ADR-0012). Records into the caller's
+// command encoder.
 
 import { WORKING_FORMAT } from '../constants.js';
 import { trailWGSL } from './shaders/trail.wgsl.js';
+import { BindGroupCache } from './bind-group-cache.js';
 import { TRAIL_BAKE_OPACITY, TRAIL_DECAY, trailCopyRect, trailStep } from '../core/digital-effect.js';
 import type { TrailCorner, TrailRect } from '../core/digital-effect.js';
 import type { Size } from '../core/types.js';
@@ -17,7 +19,12 @@ export class TrailPass {
   private readonly bakeUniform: GPUBuffer;
   private readonly leadUniform: GPUBuffer;
   private readonly accum: [GPUTexture, GPUTexture];
+  private readonly accumViews: [GPUTextureView, GPUTextureView];
   private readonly out: GPUTexture;
+  private readonly outView: GPUTextureView;
+  /** Bind groups per (accumulator, source) pair — one cache per uniform buffer. */
+  private readonly bakeBinds: BindGroupCache;
+  private readonly leadBinds: BindGroupCache;
   /** Accumulator index holding the current trail. */
   private cur = 0;
   private engaged = false;
@@ -46,7 +53,24 @@ export class TrailPass {
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       });
     this.accum = [make(), make()];
+    this.accumViews = [this.accum[0].createView(), this.accum[1].createView()];
     this.out = make();
+    this.outView = this.out.createView();
+    const layout = this.pipeline.getBindGroupLayout(0);
+    const binds = (uniform: GPUBuffer): BindGroupCache =>
+      new BindGroupCache((acc, source) =>
+        device.createBindGroup({
+          layout,
+          entries: [
+            { binding: 0, resource: this.sampler },
+            { binding: 1, resource: acc.createView() },
+            { binding: 2, resource: source!.createView() },
+            { binding: 3, resource: { buffer: uniform } },
+          ],
+        }),
+      );
+    this.bakeBinds = binds(this.bakeUniform);
+    this.leadBinds = binds(this.leadUniform);
   }
 
   /** Disengage: the next render() restarts the shrink sequence with cleared accumulators. */
@@ -67,37 +91,27 @@ export class TrailPass {
     this.device.queue.writeBuffer(buffer, 0, s);
   }
 
-  private bindGroup(acc: GPUTexture, source: GPUTexture, uniform: GPUBuffer): GPUBindGroup {
-    return this.device.createBindGroup({
-      layout: this.pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: this.sampler },
-        { binding: 1, resource: acc.createView() },
-        { binding: 2, resource: source.createView() },
-        { binding: 3, resource: { buffer: uniform } },
-      ],
-    });
-  }
-
   /**
    * Accumulate `source` (live output, or the Still/Strobe-held frame) into the trail and
    * return the composite: the decaying copies with the compressed lead drawn on top.
+   * Records into `encoder`.
    */
-  render(source: GPUTexture, corner: TrailCorner, periodTicks: number, tick: number): GPUTexture {
-    const { device } = this;
-    const encoder = device.createCommandEncoder();
-
+  render(
+    encoder: GPUCommandEncoder,
+    source: GPUTexture,
+    corner: TrailCorner,
+    periodTicks: number,
+    tick: number,
+  ): GPUTexture {
     let spawn: boolean;
     if (!this.engaged) {
       this.engaged = true;
       this.spawns = 0;
       // Clear both accumulators so a fresh engagement starts from black.
-      for (const tex of this.accum) {
+      for (const view of this.accumViews) {
         encoder
           .beginRenderPass({
-            colorAttachments: [
-              { view: tex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
-            ],
+            colorAttachments: [{ view, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
           })
           .end();
       }
@@ -112,7 +126,7 @@ export class TrailPass {
       const pass = encoder.beginRenderPass({
         colorAttachments: [
           {
-            view: this.accum[1 - this.cur]!.createView(),
+            view: this.accumViews[1 - this.cur]!,
             clearValue: { r: 0, g: 0, b: 0, a: 1 },
             loadOp: 'clear',
             storeOp: 'store',
@@ -120,7 +134,7 @@ export class TrailPass {
         ],
       });
       pass.setPipeline(this.pipeline);
-      pass.setBindGroup(0, this.bindGroup(this.accum[this.cur]!, source, this.bakeUniform));
+      pass.setBindGroup(0, this.bakeBinds.get(this.accum[this.cur]!, source));
       pass.draw(3);
       pass.end();
       this.cur = 1 - this.cur;
@@ -133,14 +147,13 @@ export class TrailPass {
     this.writeRect(this.leadUniform, leadRect, 1, 1);
     const lead = encoder.beginRenderPass({
       colorAttachments: [
-        { view: this.out.createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
+        { view: this.outView, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' },
       ],
     });
     lead.setPipeline(this.pipeline);
-    lead.setBindGroup(0, this.bindGroup(this.accum[this.cur]!, source, this.leadUniform));
+    lead.setBindGroup(0, this.leadBinds.get(this.accum[this.cur]!, source));
     lead.draw(3);
     lead.end();
-    device.queue.submit([encoder.finish()]);
     return this.out;
   }
 }
